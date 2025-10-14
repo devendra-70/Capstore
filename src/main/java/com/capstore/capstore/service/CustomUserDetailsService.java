@@ -10,9 +10,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.Collections;
 
-/**
- * Bridge between Spring Security and the Neo4j User model for authentication.
- */
 @Service
 @RequiredArgsConstructor
 public class CustomUserDetailsService implements UserDetailsService {
@@ -24,10 +21,9 @@ public class CustomUserDetailsService implements UserDetailsService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found: " + username));
 
-        // Create the Spring Security UserDetails object
         return new org.springframework.security.core.userdetails.User(
                 user.getUsername(),
-                user.getPassword(), // The stored, encoded password from Neo4j
+                user.getPassword(),
                 Collections.emptyList()
         );
     }

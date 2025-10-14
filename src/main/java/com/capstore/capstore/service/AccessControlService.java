@@ -3,8 +3,11 @@ package com.capstore.capstore.service;
 import com.capstore.capstore.model.neo4j.*;
 import com.capstore.capstore.repository.neo4j.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -13,6 +16,7 @@ public class AccessControlService {
 
     private final UserRepository userRepository;
     private final CapsuleRepository capsuleRepository;
+    private final PendingAccessRepository pendingAccessRepository;
 
     // --- Core Access Checks ---
     public boolean userHasReadAccess(String username, Long capsuleId) {
@@ -23,19 +27,18 @@ public class AccessControlService {
         return userRepository.userHasWriteAccess(username, capsuleId);
     }
 
-    // --- Capsule Management ---
+    // --- Capsule Management (Updated signature) ---
     @Transactional
-    public Capsule createCapsule(String capsuleName, String creatorUsername) {
-        // 1. Create the Capsule node (includes generation of shareToken)
+    public Capsule createCapsule(String title, String description, String creatorUsername) {
+        User creator = userRepository.findByUsername(creatorUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("Creator user not found."));
+
         Capsule capsule = new Capsule();
-        capsule.setName(capsuleName);
+        capsule.setTitle(title);
+        capsule.setDescription(description);
+        capsule.setCreatorId(creator.getId()); // Store creator's ID
         capsule = capsuleRepository.save(capsule);
 
-        // 2. Find the creator User
-        User creator = userRepository.findByUsername(creatorUsername)
-                .orElseThrow(() -> new RuntimeException("Creator user not found: " + creatorUsername));
-
-        // 3. Grant the creator FULL R/W access (They are the admin/owner)
         AccessRelation relation = new AccessRelation();
         relation.setCapsule(capsule);
         relation.setCanRead(true);
@@ -49,58 +52,103 @@ public class AccessControlService {
 
     @Transactional
     public void deleteCapsule(Long capsuleId, String removerUsername) {
-        // Enforce the "creator only" rule by checking WRITE access
-        if (!userHasWriteAccess(removerUsername, capsuleId)) {
-            throw new SecurityException("User does not have admin/write rights to delete this capsule.");
-        }
+        Capsule capsule = capsuleRepository.findById(capsuleId)
+                .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
 
-        // In a real app, call StorageService.cleanupFilesForCapsule(capsuleId) here.
+        User remover = userRepository.findByUsername(removerUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found."));
+
+        // Enforce Creator-Only Deletion
+        if (!capsule.getCreatorId().equals(remover.getId())) {
+            throw new SecurityException("DELETION_DENIED_NOT_CREATOR");
+        }
 
         capsuleRepository.deleteById(capsuleId);
     }
 
-    // --- Share Link / Invitation ---
-    public String getCapsuleShareToken(Long capsuleId, String ownerUsername) {
-        // Only the owner (user with WRITE access) can retrieve the share link.
-        if (!userHasWriteAccess(ownerUsername, capsuleId)) {
-            throw new SecurityException("User is not authorized to retrieve the share link for this capsule.");
-        }
+    // --- Request/Approval Workflow ---
 
-        return capsuleRepository.findById(capsuleId)
-                .map(Capsule::getShareToken)
-                .orElseThrow(() -> new RuntimeException("Capsule not found."));
-    }
-
+    // 1. USER ACTION: Request Access
     @Transactional
-    public boolean assignAccessByToken(String targetUsername, String shareToken) {
-        // 1. Find Capsule by Share Token
+    public String requestAccessByToken(String requestingUsername, String shareToken) {
         Optional<Capsule> capsuleOpt = capsuleRepository.findByShareToken(shareToken);
+
         if (capsuleOpt.isEmpty()) {
-            return false; // Invalid token
+            return "ERROR_INVALID_TOKEN";
         }
         Capsule capsule = capsuleOpt.get();
 
-        // 2. Find the target User (assumes user is already registered/logged in)
-        User targetUser = userRepository.findByUsername(targetUsername)
-                .orElseThrow(() -> new RuntimeException("Target user not found."));
-
-        // 3. Prevent duplicate access relations (simple check)
-        boolean alreadyHasAccess = targetUser.getAccessRelations().stream()
-                .anyMatch(ar -> ar.getCapsule().getId().equals(capsule.getId()));
-
-        if (alreadyHasAccess) {
-            return true;
+        // Check 1: Already has access?
+        boolean alreadyHasFinalAccess = userRepository.userHasReadAccess(requestingUsername, capsule.getId());
+        if (alreadyHasFinalAccess) {
+            return "STATUS_ALREADY_HAS_ACCESS";
         }
 
-        // 4. Grant R/W access to the invited user
+        // Check 2: Already requested?
+        if (pendingAccessRepository.findByCapsuleIdAndRequestingUsername(capsule.getId(), requestingUsername).isPresent()) {
+            return "STATUS_REQUEST_PENDING";
+        }
+
+        // CREATE PENDING ACCESS NODE
+        PendingAccess request = new PendingAccess();
+        request.setCapsuleId(capsule.getId());
+        request.setRequestingUsername(requestingUsername);
+        pendingAccessRepository.save(request);
+
+        return "STATUS_REQUEST_SUBMITTED";
+    }
+
+    // 2. CREATOR ACTION: Approve Request
+    @Transactional
+    public boolean approveAccess(Long pendingAccessId, String creatorUsername) {
+        PendingAccess pendingAccess = pendingAccessRepository.findById(pendingAccessId)
+                .orElseThrow(() -> new RuntimeException("PENDING_REQUEST_NOT_FOUND"));
+
+        Capsule capsule = capsuleRepository.findById(pendingAccess.getCapsuleId())
+                .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
+
+        User user = userRepository.findByUsername(creatorUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("Creator not found."));
+
+        if (!capsule.getCreatorId().equals(user.getId())) {
+            throw new SecurityException("FORBIDDEN_NOT_CREATOR");
+        }
+
+        User targetUser = userRepository.findByUsername(pendingAccess.getRequestingUsername())
+                .orElseThrow(() -> new UsernameNotFoundException("Target user not found."));
+
         AccessRelation relation = new AccessRelation();
         relation.setCapsule(capsule);
         relation.setCanRead(true);
-        relation.setCanWrite(true); // Grant full R/W by default upon invitation
+        relation.setCanWrite(true);
 
         targetUser.getAccessRelations().add(relation);
         userRepository.save(targetUser);
 
+        pendingAccessRepository.delete(pendingAccess);
         return true;
+    }
+
+    // 3. Utility: List pending requests
+    public List<PendingAccess> listPendingRequests(String creatorUsername, Long capsuleId) {
+        Capsule capsule = capsuleRepository.findById(capsuleId)
+                .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
+
+        User user = userRepository.findByUsername(creatorUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("Creator not found."));
+
+        if (!capsule.getCreatorId().equals(user.getId())) {
+            throw new SecurityException("FORBIDDEN_NOT_CREATOR");
+        }
+
+        return pendingAccessRepository.findByCapsuleId(capsuleId);
+    }
+
+    // 4. Utility: List users with access
+    public List<String> listUsersWithAccess(Long capsuleId, String requestingUsername) {
+        if (!userHasReadAccess(requestingUsername, capsuleId)) {
+            throw new SecurityException("FORBIDDEN_NO_READ_ACCESS");
+        }
+        return userRepository.findUsernamesWithAccessToCapsule(capsuleId);
     }
 }

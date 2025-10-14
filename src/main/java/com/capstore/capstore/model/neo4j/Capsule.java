@@ -10,8 +10,10 @@ import java.util.UUID;
 @NoArgsConstructor
 public class Capsule {
     @Id @GeneratedValue private Long id;
-    private String name;
 
-    // Unique token used for invitation/sharing
+    private String title;
+    private String description;
+
     private String shareToken = UUID.randomUUID().toString();
+    private Long creatorId;
 }

@@ -10,11 +10,11 @@ import java.time.LocalDateTime;
 @Data
 @NoArgsConstructor
 public class FileMetadata {
-    @Id private String id; // MongoDB ID
+    @Id private String id;
     private String uniqueFileName;
     private String originalFileName;
-    private String filePath; // Local disk path
+    private String filePath;
     private long fileSize;
-    private Long capsuleId; // Link to Neo4j Capsule ID
+    private Long capsuleId;
     private LocalDateTime uploadedAt = LocalDateTime.now();
 }

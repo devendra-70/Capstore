@@ -12,7 +12,7 @@ import java.util.Set;
 public class User {
     @Id @GeneratedValue private Long id;
     @Property("username") private String username;
-    private String password; // Stored hashed password
+    private String password;
 
     @Relationship(type = "HAS_ACCESS_TO")
     private Set<AccessRelation> accessRelations = new HashSet<>();
