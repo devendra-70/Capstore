@@ -16,5 +16,6 @@ public class FileMetadata {
     private String filePath;
     private long fileSize;
     private Long capsuleId;
+    private String contentType; // CRITICAL: Added for secure frontend display
     private LocalDateTime uploadedAt = LocalDateTime.now();
 }

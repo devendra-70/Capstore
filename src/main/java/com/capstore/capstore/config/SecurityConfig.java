@@ -1,10 +1,11 @@
 package com.capstore.capstore.config;
 
 import com.capstore.capstore.service.CustomUserDetailsService;
-import jakarta.servlet.http.HttpServletResponse; // ADD THIS IMPORT
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod; // CRITICAL NEW IMPORT
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -21,9 +22,12 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(csrf -> csrf.disable()) // Disable CSRF for simplicity in API
+                .csrf(csrf -> csrf.disable()) // Disable CSRF for API simplicity
 
                 .authorizeHttpRequests(authorize -> authorize
+                        // CRITICAL FIX: Allow all OPTIONS pre-flight requests to pass through security
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+
                         // Allow public access for signup and accepting invitations
                         .requestMatchers("/api/auth/signup", "/api/capsules/invite/**").permitAll()
                         .anyRequest().authenticated() // All other requests require authentication
@@ -44,7 +48,6 @@ public class SecurityConfig {
                         .deleteCookies("SESSION", "JSESSIONID") // Cleans up client-side cookies
 
                         // Set a simple 200 OK status on success instead of a browser redirect (302)
-                        // This makes API testing much cleaner.
                         .logoutSuccessHandler((request, response, authentication) -> {
                             response.setStatus(HttpServletResponse.SC_OK);
                             response.getWriter().write("Successfully logged out.");

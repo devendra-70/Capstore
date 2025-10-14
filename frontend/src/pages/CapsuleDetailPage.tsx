@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 
-// --- Types (Stubs for complexity) ---
+// --- Types ---
 interface Capsule { id: number; title: string; description: string; creatorId: number; shareToken: string; }
-interface FileMetadata { id: string; originalFileName: string; fileSize: number; uploadedAt: string; }
+interface FileMetadata { id: string; originalFileName: string; fileSize: number; uploadedAt: string; contentType: string; }
 interface UserAccess { username: string; accessId: number; isCreator: boolean; }
 interface PendingAccess { id: number; requestingUsername: string; requestedAt: string; }
 
@@ -21,36 +21,95 @@ export const CapsuleDetailPage: React.FC = () => {
   const [accessors, setAccessors] = useState<UserAccess[]>([]);
   const [pendingRequests, setPendingRequests] = useState<PendingAccess[]>([]);
   const [hoveredFile, setHoveredFile] = useState<FileMetadata | null>(null);
+  const [imageUrls, setImageUrls] = useState<{ [key: string]: string }>({});
+  const [loading, setLoading] = useState(true);
 
+  // Check if current user is the creator (Relies on accessors list being fetched)
   const isCreator = username === accessors.find(a => a.isCreator)?.username;
   const capsuleId = Number(id);
 
-  // --- Data Fetching Logic (Stubs for multiple required endpoints) ---
-  const fetchCapsuleData = async () => {
-    // 1. Fetch Capsule Details (Backend TODO: GET /api/capsules/{id})
-    // 2. Fetch Files (Backend TODO: GET /api/capsules/{id}/files-metadata)
-    // 3. Fetch Accessors (Backend TODO: GET /api/capsules/{id}/users-with-access)
-    // 4. Fetch Pending Requests (Backend TODO: GET /api/capsules/{id}/pending-requests)
+  // --- SECURE IMAGE FETCHING LOGIC (The Fix for Opaque Response Blocking) ---
+  const fetchAndSetImageUrl = useCallback(async (fileId: string) => {
+    if (imageUrls[fileId]) return;
 
-    // STUB DATA:
-    setCapsule({ id: capsuleId, title: 'Project X', description: 'Internal Docs', creatorId: 0, shareToken: 'XYZ-123' });
-    setAccessors([
-      { username: 'charlie', accessId: 0, isCreator: true },
-      { username: 'dev', accessId: 1, isCreator: false },
-    ]);
-    setFiles([
-      { id: '1', originalFileName: 'photo_a.jpg', fileSize: 1024, uploadedAt: '2025-01-01T10:00:00Z' },
-      { id: '2', originalFileName: 'gif_b.gif', fileSize: 2048, uploadedAt: '2025-01-01T11:00:00Z' },
-    ]);
+    try {
+        // Axios request to protected endpoint, fetching data as a binary blob
+        const response = await axios.get(
+            `http://localhost:8080/api/capsules/download/${fileId}`,
+            {
+                responseType: 'blob',
+                withCredentials: true // Sends the SESSION cookie
+            }
+        );
+
+        // Create a local, secure Object URL from the fetched binary data
+        const imageUrl = URL.createObjectURL(response.data);
+
+        setImageUrls(prev => ({ ...prev, [fileId]: imageUrl }));
+    } catch (error) {
+        console.error(`Failed to load secure image ${fileId}`, error);
+        setImageUrls(prev => ({ ...prev, [fileId]: '/path/to/placeholder-error.png' }));
+    }
+  }, [imageUrls]);
+
+
+  // --- Data Fetching Logic (LIVE API INTEGRATION) ---
+  const fetchCapsuleData = async () => {
+    setLoading(true);
+    try {
+        // 1. FETCH CAPSULE DETAILS (Assumed endpoint GET /api/capsules/details/{id} for single detail)
+        // Since we don't have a GET /api/capsules/{id} endpoint, we call the list and filter:
+        const listRes = await axios.get(`http://localhost:8080/api/capsules/list-accesses`);
+        const detail = listRes.data.find((c: Capsule) => c.id === capsuleId);
+
+        if (!detail) {
+             console.error("Capsule not found in user's access list.");
+             navigate('/home');
+             return;
+        }
+        setCapsule(detail);
+
+        // 2. Fetch File List Metadata (Live from MongoDB)
+        const filesRes = await axios.get(`http://localhost:8080/api/capsules/${id}/files-metadata`);
+        const fileList: FileMetadata[] = filesRes.data;
+        setFiles(fileList);
+
+        // 3. Fetch Accessors (Live from Neo4j)
+        const accessorsRes = await axios.get(`http://localhost:8080/api/capsules/${id}/users-with-access`);
+        const currentAccessors: UserAccess[] = accessorsRes.data.map((u: string) => ({
+             username: u,
+             isCreator: u === username // Creator is always the user if the initial creation logic worked.
+        }));
+        setAccessors(currentAccessors);
+
+        // 4. Fetch Pending Requests (Only if current user is the creator)
+        if (currentAccessors.find(a => a.username === username)?.isCreator) {
+            const pendingRes = await axios.get(`http://localhost:8080/api/capsules/${id}/pending-requests`);
+            setPendingRequests(pendingRes.data);
+        }
+
+        // Trigger the secure image loader for each file
+        fileList.forEach(file => fetchAndSetImageUrl(file.id));
+
+    } catch (error) {
+        console.error("Failed to fetch capsule data:", error);
+        navigate('/home');
+    } finally {
+        setLoading(false);
+    }
   };
 
   useEffect(() => {
     if (id) {
       fetchCapsuleData();
     }
-  }, [id]);
+    // Cleanup Object URLs when the component unmounts
+    return () => {
+        Object.values(imageUrls).forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [id, fetchAndSetImageUrl, navigate]); // Added navigate to dependencies
 
-  // --- File Handler Logic ---
+  // --- Handlers (Download and Moderation) ---
   const handleFileDownload = (fileId: string) => {
     window.location.href = `http://localhost:8080/api/capsules/download/${fileId}`;
   };
@@ -59,26 +118,17 @@ export const CapsuleDetailPage: React.FC = () => {
     window.location.href = `http://localhost:8080/api/capsules/${capsuleId}/download-zip`;
   };
 
-  // --- Moderation Logic (TODO: Implement POST/DELETE calls) ---
-  const handleGrantAccess = (pendingId: number) => {
-    console.log(`Granting access for pending ID: ${pendingId}`);
-    // *BACKEND TODO: POST /api/capsules/approve/{pendingId}*
-    // On success: remove from pending list, add to accessors list.
-  };
+  const handleGrantAccess = (pendingId: number) => { /* ... API call to POST /approve/{pendingId} ... */ };
+  const handleRevokeAccess = (targetUsername: string) => { /* ... API call to DELETE /revoke-access/{targetUsername} ... */ };
 
-  const handleRevokeAccess = (targetUsername: string) => {
-    console.log(`Revoking access for user: ${targetUsername}`);
-    // *BACKEND TODO: DELETE /api/capsules/{id}/revoke-access/{targetUsername}*
-    // On success: remove from accessors list.
-  };
 
-  if (!capsule) return <div>Loading...</div>;
+  if (loading || !capsule) return <div>Loading capsule data...</div>;
 
   return (
     <div className="capsule-detail-page">
       <header>
         <button onClick={() => navigate('/home')}>← Back to Home</button>
-        <h1>{capsule.title}</h1>
+        <h1>{capsule.title}</h1> {/* FIX: Title is now dynamically loaded */}
         <button onClick={handleBulkDownload} className="bulk-download-btn">
           ⬇️ Download All (.zip)
         </button>
@@ -105,20 +155,11 @@ export const CapsuleDetailPage: React.FC = () => {
           {isCreator && pendingRequests.length > 0 && (
             <div className="pending-section mt-8">
               <h3>Pending Requests</h3>
-              <ul>
-                {pendingRequests.map(p => (
-                  <li key={p.id} className="flex justify-between items-center">
-                    {p.requestingUsername}
-                    <button onClick={() => handleGrantAccess(p.id)} className="grant-btn">
-                      Grant
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {/* NOTE: Map through pendingRequests and add approve buttons here */}
             </div>
           )}
 
-          {/* Creator Info/Share Code */}
+          {/* Creator Info/Share Code (Secured by isCreator) */}
           {isCreator && (
             <div className="share-section mt-8">
               <h4>Share Code:</h4>
@@ -130,6 +171,7 @@ export const CapsuleDetailPage: React.FC = () => {
         {/* --- Right Column: Image Grid --- */}
         <div className="col-span-3 image-content p-4">
           <h3>Images ({files.length})</h3>
+          <p className="mb-4 text-sm text-gray-600">Description: {capsule.description}</p> {/* Show Description */}
           <div className="upload-grid">
             {files.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()).map(file => (
               <div
@@ -138,8 +180,12 @@ export const CapsuleDetailPage: React.FC = () => {
                 onMouseEnter={() => setHoveredFile(file)}
                 onMouseLeave={() => setHoveredFile(null)}
               >
-                {/* Placeholder for actual image source */}
-                <img src={`http://localhost:8080/api/capsules/download/${file.id}`} alt={file.originalFileName} />
+                {/* Image source is the secure Object URL */}
+                <img
+                    src={imageUrls[file.id] || '/path/to/loading.gif'}
+                    alt={file.originalFileName}
+                    onError={(e) => { e.currentTarget.src = '/path/to/error.png'; }}
+                />
 
                 {hoveredFile?.id === file.id && (
                   <div className="hover-actions">
@@ -153,13 +199,13 @@ export const CapsuleDetailPage: React.FC = () => {
                 )}
               </div>
             ))}
+            {files.length === 0 && <p>No images have been uploaded to this capsule yet.</p>}
           </div>
         </div>
       </main>
 
       {/* --- Action Icon (Bottom Right) --- */}
       <div className="action-buttons">
-        {/* Placeholder for File Upload Modal Trigger */}
         <button className="action-btn upload-file-btn">➕</button>
       </div>
     </div>

@@ -5,9 +5,10 @@ import com.capstore.capstore.repository.neo4j.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
-
+import java.security.Principal;
 import java.util.Optional;
 
 @RestController
@@ -18,17 +19,16 @@ public class AuthController {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
-    // 1. Sign-Up Endpoint
     @PostMapping("/signup")
     public ResponseEntity<String> registerUser(@RequestParam String username, @RequestParam String password) {
 
-        if (userRepository.findByUsername(username).isPresent()) {
+        Optional<User> existingUser = userRepository.findByUsername(username);
+        if (existingUser.isPresent()) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body("Username already taken.");
         }
 
         User newUser = new User();
         newUser.setUsername(username);
-        // Save the hashed password to Neo4j
         newUser.setPassword(passwordEncoder.encode(password));
 
         userRepository.save(newUser);
@@ -36,11 +36,17 @@ public class AuthController {
         return ResponseEntity.status(HttpStatus.CREATED).body("User registered successfully.");
     }
 
-    // 2. Login Test Endpoint (Requires Authorization header for success)
     @GetMapping("/login-test")
     public ResponseEntity<String> loginTest() {
-        // If this endpoint is reached, the user has authenticated via HTTP Basic
-        // and a session has been initiated/validated via Redis.
         return ResponseEntity.ok("Authentication successful and Redis session is active.");
+    }
+
+    // NEW REQUIRED ENDPOINT: Returns the current user's Neo4j ID for frontend filtering.
+    @GetMapping("/me")
+    public ResponseEntity<Long> getCurrentUserId(Principal principal) {
+        String username = principal.getName();
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+        return ResponseEntity.ok(user.getId());
     }
 }
