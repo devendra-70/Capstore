@@ -27,7 +27,7 @@ public class AccessControlService {
         return userRepository.userHasWriteAccess(username, capsuleId);
     }
 
-    // --- Capsule Management (Updated signature) ---
+    // --- Capsule Management ---
     @Transactional
     public Capsule createCapsule(String title, String description, String creatorUsername) {
         User creator = userRepository.findByUsername(creatorUsername)
@@ -66,7 +66,18 @@ public class AccessControlService {
         capsuleRepository.deleteById(capsuleId);
     }
 
-    // --- Request/Approval Workflow ---
+    // --- FIX FOR COMPILATION: Re-add the share token getter ---
+    public String getCapsuleShareToken(Long capsuleId, String ownerUsername) {
+        // Only the owner (user with WRITE access) can retrieve the share link.
+        if (!userHasWriteAccess(ownerUsername, capsuleId)) {
+            throw new SecurityException("FORBIDDEN_NO_WRITE_ACCESS");
+        }
+
+        return capsuleRepository.findById(capsuleId)
+                .map(Capsule::getShareToken)
+                .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
+    }
+    // ----------------------------------------------------------
 
     // 1. USER ACTION: Request Access
     @Transactional
@@ -129,7 +140,38 @@ public class AccessControlService {
         return true;
     }
 
-    // 3. Utility: List pending requests
+    // --- NEW: Revoke Access Functionality ---
+    @Transactional
+    public boolean revokeAccess(Long capsuleId, String targetUsername, String creatorUsername) {
+        Capsule capsule = capsuleRepository.findById(capsuleId)
+                .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
+
+        // Authorization Check 1: Must be the creator to revoke access
+        User creator = userRepository.findByUsername(creatorUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("Creator not found."));
+
+        if (!capsule.getCreatorId().equals(creator.getId())) {
+            throw new SecurityException("REVOKE_DENIED_NOT_CREATOR");
+        }
+
+        // Authorization Check 2: Find the target user and the relationship
+        User targetUser = userRepository.findByUsername(targetUsername)
+                .orElseThrow(() -> new RuntimeException("TARGET_USER_NOT_FOUND"));
+
+        // Find the specific access relationship and delete it
+        boolean removed = targetUser.getAccessRelations().removeIf(
+                ar -> ar.getCapsule().getId().equals(capsuleId)
+        );
+
+        if (removed) {
+            userRepository.save(targetUser);
+            return true;
+        } else {
+            return false;
+        }
+    }
+
+    // --- Utility methods to list requests/users ---
     public List<PendingAccess> listPendingRequests(String creatorUsername, Long capsuleId) {
         Capsule capsule = capsuleRepository.findById(capsuleId)
                 .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
@@ -144,7 +186,6 @@ public class AccessControlService {
         return pendingAccessRepository.findByCapsuleId(capsuleId);
     }
 
-    // 4. Utility: List users with access
     public List<String> listUsersWithAccess(Long capsuleId, String requestingUsername) {
         if (!userHasReadAccess(requestingUsername, capsuleId)) {
             throw new SecurityException("FORBIDDEN_NO_READ_ACCESS");

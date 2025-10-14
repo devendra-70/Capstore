@@ -20,9 +20,6 @@ public class CapsuleController {
 
     private final AccessControlService accessControlService;
     private final StorageService storageService;
-    // Note: Inject CapsuleRepository directly for fast existence check on deletion
-    // private final CapsuleRepository capsuleRepository;
-
 
     // ===============================================
     // 1. CAPSULE MANAGEMENT (Creator Rights)
@@ -45,7 +42,7 @@ public class CapsuleController {
             accessControlService.deleteCapsule(capsuleId, principal.getName());
             return ResponseEntity.ok("CAPSULE_DELETED_SUCCESS");
         } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: Deletion denied. Only the original creator can delete this capsule.");
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: Only the original creator can delete this capsule.");
         } catch (RuntimeException e) {
             if (e.getMessage().equals("CAPSULE_NOT_FOUND")) {
                 return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: Capsule is already deleted or never existed.");
@@ -54,10 +51,28 @@ public class CapsuleController {
         }
     }
 
+    // Endpoint: Get the unique share link (FIXED: Calls the now existing method)
+    @GetMapping("/{capsuleId}/share-link")
+    public ResponseEntity<String> getShareLink(@PathVariable Long capsuleId, Principal principal) {
+        try {
+            // This method now exists in the AccessControlService
+            String token = accessControlService.getCapsuleShareToken(capsuleId, principal.getName());
+            String shareUrl = "http://localhost:8080/api/capsules/invite/" + token;
+
+            return ResponseEntity.ok(shareUrl);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: " + e.getMessage());
+        } catch (RuntimeException e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
+
     // ===============================================
     // 2. INVITATION & APPROVAL WORKFLOW
     // ===============================================
 
+    // 2.1 USER ACTION: Request Access
     @GetMapping("/invite/{shareToken}")
     public ResponseEntity<String> requestAccess(@PathVariable String shareToken, Principal principal) {
         String requestingUsername = principal.getName();
@@ -78,6 +93,7 @@ public class CapsuleController {
         }
     }
 
+    // 2.2 CREATOR ACTION: List Pending Requests
     @GetMapping("/{capsuleId}/pending-requests")
     public ResponseEntity<List<PendingAccess>> getPendingRequests(@PathVariable Long capsuleId, Principal principal) {
         try {
@@ -93,6 +109,7 @@ public class CapsuleController {
         }
     }
 
+    // 2.3 CREATOR ACTION: Approve a Request
     @PostMapping("/approve/{pendingAccessId}")
     public ResponseEntity<String> approveAccess(@PathVariable Long pendingAccessId, Principal principal) {
         try {
@@ -105,7 +122,37 @@ public class CapsuleController {
         }
     }
 
-    // Endpoint: List all users who have access to the capsule
+    // 2.4 CREATOR ACTION: Revoke Access
+    @DeleteMapping("/{capsuleId}/revoke-access/{targetUsername}")
+    public ResponseEntity<String> revokeAccess(
+            @PathVariable Long capsuleId,
+            @PathVariable String targetUsername,
+            Principal principal) {
+
+        String creatorUsername = principal.getName();
+
+        try {
+            boolean success = accessControlService.revokeAccess(capsuleId, targetUsername, creatorUsername);
+
+            if (success) {
+                return ResponseEntity.ok("SUCCESS_ACCESS_REVOKED");
+            } else {
+                return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("ERROR: Access relationship was not found or already revoked.");
+            }
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: Only the creator can revoke access.");
+        } catch (RuntimeException e) {
+            if (e.getMessage().equals("CAPSULE_NOT_FOUND")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The specified capsule was not found.");
+            }
+            if (e.getMessage().equals("TARGET_USER_NOT_FOUND")) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The target user was not found.");
+            }
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("An unexpected error occurred during revocation.");
+        }
+    }
+
+    // 2.5 Utility: List users with access
     @GetMapping("/{capsuleId}/users-with-access")
     public ResponseEntity<List<String>> listAccessors(@PathVariable Long capsuleId, Principal principal) {
         try {
@@ -145,15 +192,19 @@ public class CapsuleController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
 
-        // This check requires fetching the capsule, but since the metadata is stored,
-        // we check authorization (which is based on the relationship).
-
-        // Fallback: Check if the user has READ access to the capsule ID stored in metadata
         if (!accessControlService.userHasReadAccess(username, metadata.getCapsuleId())) {
+            // Check if the denial is because the capsule was deleted
+            try {
+                accessControlService.listPendingRequests(username, metadata.getCapsuleId());
+            } catch (RuntimeException e) {
+                if (e.getMessage().equals("CAPSULE_NOT_FOUND")) {
+                    return ResponseEntity.status(HttpStatus.GONE).body(null);
+                }
+            }
+
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        // If the capsule existed for the relationship check, proceed to download
         Resource resource = storageService.loadFileAsResource(metadata.getFilePath());
 
         return ResponseEntity.ok()
