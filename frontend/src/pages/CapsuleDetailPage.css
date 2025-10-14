@@ -96,3 +96,27 @@
 .file-card:hover .delete-file-btn {
     opacity: 1;
 }
+.access-denied-container {
+    text-align: center;
+    margin: 5rem auto;
+    padding: 2rem;
+    max-width: 500px;
+    background-color: var(--surface-color);
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.dashboard-link-button {
+    display: inline-block;
+    margin-top: 1rem;
+    padding: 10px 20px;
+    background-color: var(--primary-color);
+    color: white;
+    text-decoration: none;
+    border-radius: 5px;
+    transition: background-color 0.2s;
+}
+
+.dashboard-link-button:hover {
+    background-color: #357abd;
+}

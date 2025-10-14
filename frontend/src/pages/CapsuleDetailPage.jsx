@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import useAuth from '../hooks/useAuth';
 import { getCapsuleFiles, uploadFiles, deleteFile, listMyCapsules } from '../api/capsuleService';
 import AccessManager from '../components/capsule/AccessManager';
-import './CapsuleDetailPage.css'; // New CSS file
+import './CapsuleDetailPage.css';
 
 function CapsuleDetailPage() {
     const { capsuleId } = useParams();
@@ -14,17 +14,17 @@ function CapsuleDetailPage() {
     const [loading, setLoading] = useState(true);
     const [isManagerOpen, setIsManagerOpen] = useState(false);
 
-    // Fetch capsule details and file list on mount
     useEffect(() => {
         const fetchData = async () => {
             try {
-                // Workaround to get capsule details until a dedicated endpoint exists
                 const capsulesRes = await listMyCapsules();
                 const currentCapsule = capsulesRes.data.find(c => String(c.id) === capsuleId);
                 setCapsule(currentCapsule);
 
-                const filesRes = await getCapsuleFiles(capsuleId);
-                setFiles(filesRes.data);
+                if (currentCapsule) {
+                    const filesRes = await getCapsuleFiles(capsuleId);
+                    setFiles(filesRes.data);
+                }
             } catch (error) {
                 console.error("Failed to fetch capsule data:", error);
             } finally {
@@ -52,7 +52,18 @@ function CapsuleDetailPage() {
     };
 
     if (loading) return <p>Loading capsule...</p>;
-    if (!capsule) return <p>Capsule not found or you do not have access.</p>;
+
+    if (!capsule) {
+        return (
+            <div className="access-denied-container">
+                <h2>Access Denied</h2>
+                <p>The capsule was not found or your access has been revoked.</p>
+                <Link to="/" className="dashboard-link-button">
+                    Go to Dashboard
+                </Link>
+            </div>
+        );
+    }
 
     return (
         <div>

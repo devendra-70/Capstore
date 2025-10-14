@@ -1,9 +1,12 @@
 package com.capstore.capstore.service;
 
-import com.capstore.capstore.model.neo4j.*;
-import com.capstore.capstore.repository.neo4j.*;
-import com.capstore.capstore.repository.mongodb.FileMetadataRepository;
+import com.capstore.capstore.model.dto.PendingRequestDTO;
 import com.capstore.capstore.model.mongodb.FileMetadata;
+import com.capstore.capstore.model.neo4j.*;
+import com.capstore.capstore.repository.mongodb.FileMetadataRepository;
+import com.capstore.capstore.repository.neo4j.CapsuleRepository;
+import com.capstore.capstore.repository.neo4j.PendingAccessRepository;
+import com.capstore.capstore.repository.neo4j.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
@@ -11,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -20,7 +24,7 @@ public class AccessControlService {
     private final CapsuleRepository capsuleRepository;
     private final PendingAccessRepository pendingAccessRepository;
     private final StorageService storageService;
-    private final FileMetadataRepository fileMetadataRepository; // CRITICAL: Inject MongoDB Repo
+    private final FileMetadataRepository fileMetadataRepository;
 
     // --- Core Access Checks ---
     public boolean userHasReadAccess(String username, Long capsuleId) {
@@ -30,7 +34,7 @@ public class AccessControlService {
         return userRepository.userHasWriteAccess(username, capsuleId);
     }
 
-    // --- CAPSULE MANAGEMENT LOGIC (UNMODIFIED) ---
+    // --- CAPSULE MANAGEMENT LOGIC ---
     @Transactional
     public Capsule createCapsule(String title, String description, String creatorUsername) {
         User creator = userRepository.findByUsername(creatorUsername).orElseThrow(() -> new UsernameNotFoundException("Creator user not found."));
@@ -51,16 +55,15 @@ public class AccessControlService {
         capsuleRepository.deleteById(capsuleId);
     }
 
-    // --- FILE METADATA RETRIEVAL (NEW FOR FRONTEND DETAIL PAGE) ---
+    // --- FILE METADATA RETRIEVAL ---
     public List<FileMetadata> getFileMetadataByCapsule(Long capsuleId, String username) {
-        // Must have read access to view the files
         if (!userHasReadAccess(username, capsuleId)) {
             throw new SecurityException("FORBIDDEN_NO_READ_ACCESS");
         }
         return fileMetadataRepository.findByCapsuleId(capsuleId);
     }
 
-    // ... (All other request/revoke/utility methods remain below) ...
+    // --- INVITATION & ACCESS WORKFLOW ---
     public String getCapsuleShareToken(Long capsuleId, String ownerUsername) {
         if (!userHasWriteAccess(ownerUsername, capsuleId)) { throw new SecurityException("FORBIDDEN_NO_WRITE_ACCESS"); }
         return capsuleRepository.findById(capsuleId).map(Capsule::getShareToken).orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
@@ -103,11 +106,21 @@ public class AccessControlService {
         if (removed) { userRepository.save(targetUser); return true; } else { return false; }
     }
 
-    public List<PendingAccess> listPendingRequests(String creatorUsername, Long capsuleId) {
+    /**
+     * FIX: This method now returns a List of PendingRequestDTOs.
+     * The logic is updated to convert the database entities into DTOs.
+     */
+    public List<PendingRequestDTO> listPendingRequests(String creatorUsername, Long capsuleId) {
         Capsule capsule = capsuleRepository.findById(capsuleId).orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
         User user = userRepository.findByUsername(creatorUsername).orElseThrow(() -> new UsernameNotFoundException("Creator not found."));
         if (!capsule.getCreatorId().equals(user.getId())) { throw new SecurityException("FORBIDDEN_NOT_CREATOR"); }
-        return pendingAccessRepository.findByCapsuleId(capsuleId);
+
+        List<PendingAccess> pendingNodes = pendingAccessRepository.findByCapsuleId(capsuleId);
+
+        // Convert the list of entities to a list of DTOs before returning
+        return pendingNodes.stream()
+                .map(PendingRequestDTO::new)
+                .collect(Collectors.toList());
     }
 
     public List<String> listUsersWithAccess(Long capsuleId, String requestingUsername) {

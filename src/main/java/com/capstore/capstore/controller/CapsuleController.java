@@ -1,8 +1,8 @@
 package com.capstore.capstore.controller;
 
+import com.capstore.capstore.model.dto.PendingRequestDTO;
 import com.capstore.capstore.model.mongodb.FileMetadata;
 import com.capstore.capstore.model.neo4j.Capsule;
-import com.capstore.capstore.model.neo4j.PendingAccess;
 import com.capstore.capstore.service.AccessControlService;
 import com.capstore.capstore.service.StorageService;
 import lombok.RequiredArgsConstructor;
@@ -42,7 +42,6 @@ public class CapsuleController {
     @DeleteMapping("/{capsuleId}")
     public ResponseEntity<String> deleteCapsule(@PathVariable Long capsuleId, Principal principal) {
         try {
-            // Service handles creator check and content deletion (Local Disk + MongoDB)
             accessControlService.deleteCapsule(capsuleId, principal.getName());
             return ResponseEntity.ok("CAPSULE_DELETED_SUCCESS");
         } catch (SecurityException e) {
@@ -60,7 +59,6 @@ public class CapsuleController {
         try {
             String token = accessControlService.getCapsuleShareToken(capsuleId, principal.getName());
             String shareUrl = "http://localhost:8080/api/capsules/invite/" + token;
-
             return ResponseEntity.ok(shareUrl);
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: " + e.getMessage());
@@ -69,7 +67,6 @@ public class CapsuleController {
         }
     }
 
-    // REQUIRED FOR DASHBOARD: LIST ALL ACCESSIBLE CAPSULES
     @GetMapping("/list-accesses")
     public ResponseEntity<List<Capsule>> listAllCapsules(Principal principal) {
         String username = principal.getName();
@@ -86,7 +83,6 @@ public class CapsuleController {
     public ResponseEntity<String> requestAccess(@PathVariable String shareToken, Principal principal) {
         String requestingUsername = principal.getName();
         String status = accessControlService.requestAccessByToken(requestingUsername, shareToken);
-
         switch (status) {
             case "ERROR_INVALID_TOKEN":
                 return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: Invalid or expired sharing token.");
@@ -101,10 +97,14 @@ public class CapsuleController {
         }
     }
 
+    /**
+     * FIX: This is the single, corrected version of the method.
+     * It now returns the new DTO, which is what the service provides.
+     */
     @GetMapping("/{capsuleId}/pending-requests")
-    public ResponseEntity<List<PendingAccess>> getPendingRequests(@PathVariable Long capsuleId, Principal principal) {
+    public ResponseEntity<List<PendingRequestDTO>> getPendingRequests(@PathVariable Long capsuleId, Principal principal) {
         try {
-            List<PendingAccess> requests = accessControlService.listPendingRequests(principal.getName(), capsuleId);
+            List<PendingRequestDTO> requests = accessControlService.listPendingRequests(principal.getName(), capsuleId);
             return ResponseEntity.ok(requests);
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(List.of());
@@ -131,12 +131,9 @@ public class CapsuleController {
             @PathVariable Long capsuleId,
             @PathVariable String targetUsername,
             Principal principal) {
-
         String creatorUsername = principal.getName();
-
         try {
             boolean success = accessControlService.revokeAccess(capsuleId, targetUsername, creatorUsername);
-
             if (success) {
                 return ResponseEntity.ok("SUCCESS_ACCESS_REVOKED");
             } else {
@@ -163,12 +160,10 @@ public class CapsuleController {
         }
     }
 
-
     // ===============================================
     // 3. FILE I/O
     // ===============================================
 
-    // NEW REQUIRED ENDPOINT: LIST FILE METADATA FOR CAPSULE DETAIL PAGE
     @GetMapping("/{capsuleId}/files-metadata")
     public ResponseEntity<List<FileMetadata>> listFileMetadata(@PathVariable Long capsuleId, Principal principal) {
         try {
@@ -182,22 +177,17 @@ public class CapsuleController {
         }
     }
 
-
     @PostMapping("/{capsuleId}/upload")
     public ResponseEntity<List<FileMetadata>> uploadImage(
             @PathVariable Long capsuleId,
             @RequestParam("file") List<MultipartFile> files,
             Principal principal) {
-
         String username = principal.getName();
         if (!accessControlService.userHasWriteAccess(username, capsuleId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-
         List<FileMetadata> metadataList = storageService.store(files, capsuleId);
-
         if (metadataList.isEmpty()) { return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(List.of()); }
-
         return ResponseEntity.status(HttpStatus.CREATED).body(metadataList);
     }
 
@@ -205,14 +195,11 @@ public class CapsuleController {
     public ResponseEntity<String> deleteImage(@PathVariable String fileId, Principal principal) {
         FileMetadata metadata = storageService.getMetadata(fileId);
         if (metadata == null) { return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: File metadata not found."); }
-
         String username = principal.getName();
         if (!accessControlService.userHasWriteAccess(username, metadata.getCapsuleId())) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: You do not have write permission for this capsule.");
         }
-
         boolean success = storageService.deleteSingleImage(fileId);
-
         if (success) { return ResponseEntity.ok("IMAGE_DELETED_SUCCESS"); }
         else { return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting file."); }
     }
@@ -220,21 +207,12 @@ public class CapsuleController {
     @GetMapping("/download/{fileId}")
     public ResponseEntity<Resource> downloadImage(@PathVariable String fileId, Principal principal) {
         String username = principal.getName();
-
         FileMetadata metadata = storageService.getMetadata(fileId);
         if (metadata == null) { return ResponseEntity.status(HttpStatus.NOT_FOUND).build(); }
-
         if (!accessControlService.userHasReadAccess(username, metadata.getCapsuleId())) {
-            try {
-                accessControlService.listPendingRequests(username, metadata.getCapsuleId());
-            } catch (RuntimeException e) {
-                if (e.getMessage().equals("CAPSULE_NOT_FOUND")) { return ResponseEntity.status(HttpStatus.GONE).body(null); }
-            }
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-
         Resource resource = storageService.loadFileAsResource(metadata.getFilePath());
-
         return ResponseEntity.ok()
                 .contentType(MediaType.IMAGE_JPEG)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + metadata.getOriginalFileName() + "\"")
@@ -246,14 +224,11 @@ public class CapsuleController {
             @PathVariable Long capsuleId,
             Principal principal,
             HttpServletResponse response) throws IOException {
-
         String username = principal.getName();
-
         if (!accessControlService.userHasReadAccess(username, capsuleId)) {
             response.sendError(HttpStatus.FORBIDDEN.value(), "Error: Forbidden. You do not have read access to this capsule.");
             return;
         }
-
         Capsule capsule;
         try {
             capsule = capsuleRepository.findById(capsuleId)
@@ -262,12 +237,9 @@ public class CapsuleController {
             response.sendError(HttpStatus.NOT_FOUND.value(), "Error: Capsule not found or deleted.");
             return;
         }
-
         String zipFilename = capsule.getTitle().replaceAll("\\s+", "_") + "_Capsule.zip";
-
         response.setContentType("application/zip");
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + zipFilename + "\"");
-
         try {
             storageService.zipCapsuleFiles(capsuleId, response.getOutputStream());
             response.getOutputStream().flush();

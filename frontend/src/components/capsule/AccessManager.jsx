@@ -8,18 +8,22 @@ import useAuth from '../../hooks/useAuth';
 function AccessManager({ capsule, onClose }) {
     const navigate = useNavigate();
     const { username: currentUsername } = useAuth();
-    const [shareCode, setShareCode] = useState(''); // State now holds only the code
+    const [shareCode, setShareCode] = useState('');
     const [users, setUsers] = useState([]);
     const [requests, setRequests] = useState([]);
 
     useEffect(() => {
-        getUsersWithAccess(capsule.id).then(res => setUsers(res.data));
-        getPendingRequests(capsule.id).then(res => setRequests(res.data));
+        const fetchAccessData = () => {
+            getUsersWithAccess(capsule.id).then(res => setUsers(res.data));
+            getPendingRequests(capsule.id).then(res => setRequests(res.data));
+        };
+        fetchAccessData();
+        const intervalId = setInterval(fetchAccessData, 5000);
+        return () => clearInterval(intervalId);
     }, [capsule.id]);
 
     const handleGetShareLink = async () => {
         const res = await getShareLink(capsule.id);
-        // Extract the code (the last part of the URL)
         const urlParts = res.data.split('/');
         const code = urlParts[urlParts.length - 1];
         setShareCode(code);
@@ -31,7 +35,6 @@ function AccessManager({ capsule, onClose }) {
     };
 
     const handleOpenLink = () => {
-        // Construct the full frontend URL and open it in a new tab
         const frontendUrl = `http://localhost:5173/invite/${shareCode}`;
         window.open(frontendUrl, '_blank');
     };
@@ -54,7 +57,7 @@ function AccessManager({ capsule, onClose }) {
             try {
                 await deleteCapsule(capsule.id);
                 alert('Capsule deleted successfully.');
-                navigate('/'); // Redirect to dashboard after deletion
+                navigate('/');
             } catch (error) {
                 alert('Failed to delete capsule.');
                 console.error(error);
