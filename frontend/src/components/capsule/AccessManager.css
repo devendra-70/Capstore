@@ -1,0 +1,78 @@
+.manager-section {
+    margin-bottom: 1.5rem;
+    padding-bottom: 1.5rem;
+    border-bottom: 1px solid var(--border-color);
+}
+.manager-section:last-child {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+
+.share-link-input {
+    width: 100%;
+    margin-top: 0.5rem;
+    background-color: #111 !important;
+}
+
+.user-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.user-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.5rem 0;
+}
+
+.user-actions button {
+    margin-left: 0.5rem;
+    padding: 5px 10px;
+    font-size: 0.8rem;
+}
+
+button.approve { background-color: #2ecc71; }
+button.approve:hover { background-color: #27ae60; }
+button.revoke { background-color: #e67e22; }
+button.revoke:hover { background-color: #d35400; }
+button.delete { background-color: #e74c3c; }
+button.delete:hover { background-color: #c0392b; }
+
+.danger-zone {
+    border: 1px solid #c0392b;
+    border-radius: 5px;
+    padding: 1rem;
+    background-color: rgba(231, 76, 60, 0.1);
+}
+/* Add this new CSS class to your AccessManager.css file */
+
+.owner-status-tag {
+    font-size: 0.8rem;
+    font-weight: bold;
+    color: var(--primary-color);
+    border: 1px solid var(--primary-color);
+    padding: 3px 8px;
+    border-radius: 4px;
+}
+/* Add these new classes to your AccessManager.css file */
+
+.share-code-container {
+    margin-top: 0.5rem;
+}
+
+.share-code-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.open-link-btn {
+    background-color: #333;
+    border: 1px solid var(--border-color);
+}
+.open-link-btn:hover {
+    background-color: #444;
+}

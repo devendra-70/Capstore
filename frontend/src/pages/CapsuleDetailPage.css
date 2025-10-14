@@ -1,0 +1,98 @@
+.detail-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 1rem;
+    margin-bottom: 2rem;
+}
+
+.back-link {
+    font-size: 0.9rem;
+    color: var(--primary-color);
+    text-decoration: none;
+    margin-bottom: 1rem;
+    display: inline-block;
+}
+
+.manage-button {
+    background-color: var(--surface-color);
+    border: 1px solid var(--primary-color);
+    color: var(--primary-color);
+}
+.manage-button:hover {
+    background-color: var(--primary-color);
+    color: white;
+}
+
+.file-section h3 {
+    margin-bottom: 1rem;
+}
+
+/* File Upload Button Styling */
+.file-upload-wrapper input[type="file"] {
+    display: none;
+}
+.custom-file-upload {
+    border: 1px dashed var(--primary-color);
+    display: inline-block;
+    padding: 10px 20px;
+    cursor: pointer;
+    background-color: #222;
+    border-radius: 5px;
+    text-align: center;
+    width: 100%;
+    margin-bottom: 2rem;
+}
+.custom-file-upload:hover {
+    background-color: #333;
+}
+
+/* File Grid Styling */
+.file-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 1rem;
+}
+.file-card {
+    position: relative;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    overflow: hidden;
+}
+.file-preview {
+    width: 100%;
+    height: 120px;
+    object-fit: cover;
+    display: block;
+}
+.file-name {
+    font-size: 0.8rem;
+    padding: 0.5rem;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background-color: var(--surface-color);
+    margin: 0;
+}
+.delete-file-btn {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    background-color: rgba(231, 76, 60, 0.8);
+    border: none;
+    color: white;
+    cursor: pointer;
+    border-radius: 50%;
+    width: 25px;
+    height: 25px;
+    font-size: 0.8rem;
+    line-height: 25px;
+    padding: 0;
+    opacity: 0;
+    transition: opacity 0.2s;
+}
+.file-card:hover .delete-file-btn {
+    opacity: 1;
+}

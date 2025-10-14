@@ -6,12 +6,13 @@ const AuthContext = createContext(null);
 export const AuthProvider = ({ children }) => {
     const [token, setToken] = useState(sessionStorage.getItem('accessToken'));
     const [userId, setUserId] = useState(sessionStorage.getItem('userId'));
+    // --- ADDED ---
+    const [username, setUsername] = useState(sessionStorage.getItem('username'));
 
     useEffect(() => {
         if (token) {
             sessionStorage.setItem('accessToken', token);
-            // Fetch user ID if we have a token but no ID yet
-            if (!userId) {
+            if (!userId || !username) { // Also check for username
                 getMyId()
                     .then(response => {
                         const fetchedUserId = response.data;
@@ -19,26 +20,31 @@ export const AuthProvider = ({ children }) => {
                         sessionStorage.setItem('userId', fetchedUserId);
                     })
                     .catch(() => {
-                        // If token is invalid, log out
                         logout();
                     });
             }
         } else {
             sessionStorage.removeItem('accessToken');
             sessionStorage.removeItem('userId');
+            sessionStorage.removeItem('username'); // Clear username on logout
         }
-    }, [token, userId]);
+    }, [token, userId, username]);
 
-    const login = (newToken) => {
+    // --- MODIFIED: Accept username on login ---
+    const login = (newToken, newUsername) => {
         setToken(newToken);
+        setUsername(newUsername);
+        sessionStorage.setItem('username', newUsername); // Store username
     };
 
     const logout = () => {
         setToken(null);
         setUserId(null);
+        setUsername(null); // Clear username state
     };
 
-    const value = { token, userId, login, logout, isAuthenticated: !!token };
+    // --- MODIFIED: Expose username in context value ---
+    const value = { token, userId, username, login, logout, isAuthenticated: !!token };
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

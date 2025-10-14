@@ -16,7 +16,8 @@ function AuthForm() {
         try {
             if (isLogin) {
                 const response = await login(username, password);
-                auth.login(response.data.accessToken);
+                // Pass both the token AND the username to the context
+                auth.login(response.data.accessToken, username);
             } else {
                 await signup(username, password);
                 // Switch to login form after successful signup
@@ -53,6 +54,6 @@ function AuthForm() {
             </button>
         </div>
     );
-}
+} // <-- **THIS WAS THE MISSING BRACE**
 
 export default AuthForm;
