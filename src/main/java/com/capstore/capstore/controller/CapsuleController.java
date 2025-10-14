@@ -42,6 +42,7 @@ public class CapsuleController {
     @DeleteMapping("/{capsuleId}")
     public ResponseEntity<String> deleteCapsule(@PathVariable Long capsuleId, Principal principal) {
         try {
+            // Service handles creator check and content deletion (Local Disk + MongoDB)
             accessControlService.deleteCapsule(capsuleId, principal.getName());
             return ResponseEntity.ok("CAPSULE_DELETED_SUCCESS");
         } catch (SecurityException e) {
@@ -68,7 +69,7 @@ public class CapsuleController {
         }
     }
 
-    // NEW REQUIRED ENDPOINT: LIST ALL ACCESSIBLE CAPSULES (HOME PAGE)
+    // REQUIRED FOR DASHBOARD: LIST ALL ACCESSIBLE CAPSULES
     @GetMapping("/list-accesses")
     public ResponseEntity<List<Capsule>> listAllCapsules(Principal principal) {
         String username = principal.getName();
@@ -161,19 +162,6 @@ public class CapsuleController {
             return ResponseEntity.notFound().build();
         }
     }
-    // Inside CapsuleController.java
-    @GetMapping("/{capsuleId}")
-    public ResponseEntity<Capsule> getCapsuleDetails(@PathVariable Long capsuleId, Principal principal) {
-        // We can rely on the list_accesses check later, but for security, check if user has ANY access
-        if (!accessControlService.userHasReadAccess(principal.getName(), capsuleId)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        Capsule capsule = capsuleRepository.findById(capsuleId).orElse(null);
-        if (capsule == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(capsule);
-    }
 
 
     // ===============================================
@@ -193,6 +181,7 @@ public class CapsuleController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(List.of());
         }
     }
+
 
     @PostMapping("/{capsuleId}/upload")
     public ResponseEntity<List<FileMetadata>> uploadImage(
