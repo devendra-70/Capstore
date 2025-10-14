@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,9 +15,9 @@ import java.net.MalformedURLException;
 import java.nio.file.*;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import java.util.stream.Collectors;
 
 @Service
 public class StorageService {
@@ -38,6 +39,46 @@ public class StorageService {
             throw new RuntimeException("Could not initialize storage location!", e);
         }
     }
+
+    // --- CAPSULE DELETION HELPER ---
+    @Transactional
+    public void deleteCapsuleContents(Long capsuleId) {
+        List<FileMetadata> metadataList = metadataRepository.findByCapsuleId(capsuleId);
+
+        for (FileMetadata metadata : metadataList) {
+            // 1. Delete binary file from disk
+            try {
+                Path filePath = Paths.get(metadata.getFilePath());
+                Files.deleteIfExists(filePath);
+            } catch (IOException e) {
+                System.err.println("Warning: Failed to delete file from disk: " + metadata.getFilePath());
+            }
+
+            // 2. Delete metadata from MongoDB
+            metadataRepository.delete(metadata);
+        }
+    }
+
+    // --- INDIVIDUAL IMAGE DELETION ---
+    public boolean deleteSingleImage(String fileId) {
+        FileMetadata metadata = metadataRepository.findById(fileId).orElse(null);
+        if (metadata == null) {
+            return false;
+        }
+
+        // 1. Delete binary file from disk
+        try {
+            Path filePath = Paths.get(metadata.getFilePath());
+            Files.deleteIfExists(filePath);
+        } catch (IOException e) {
+            System.err.println("Error deleting file from disk: " + metadata.getFilePath());
+        }
+
+        // 2. Delete metadata from MongoDB
+        metadataRepository.deleteById(fileId);
+        return true;
+    }
+
 
     // --- UPLOAD LOGIC: Bulk Upload ---
     public List<FileMetadata> store(List<MultipartFile> files, Long capsuleId) {

@@ -22,7 +22,7 @@ public class CapsuleController {
 
     private final AccessControlService accessControlService;
     private final StorageService storageService;
-    private final com.capstore.capstore.repository.neo4j.CapsuleRepository capsuleRepository; // Injected for download-zip helper
+    private final com.capstore.capstore.repository.neo4j.CapsuleRepository capsuleRepository;
 
     // ===============================================
     // 1. CAPSULE MANAGEMENT (Creator Rights)
@@ -39,9 +39,11 @@ public class CapsuleController {
         return ResponseEntity.status(HttpStatus.CREATED).body(newCapsule);
     }
 
+    // Final Delete Endpoint: Creator check + Content cleanup
     @DeleteMapping("/{capsuleId}")
     public ResponseEntity<String> deleteCapsule(@PathVariable Long capsuleId, Principal principal) {
         try {
+            // Service handles Creator check and calls StorageService.deleteCapsuleContents
             accessControlService.deleteCapsule(capsuleId, principal.getName());
             return ResponseEntity.ok("CAPSULE_DELETED_SUCCESS");
         } catch (SecurityException e) {
@@ -53,6 +55,13 @@ public class CapsuleController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting capsule.");
         }
     }
+
+    // ... (All other endpoints are as follows) ...
+
+
+    // ===============================================
+    // 2. INVITATION & APPROVAL WORKFLOW
+    // ===============================================
 
     @GetMapping("/{capsuleId}/share-link")
     public ResponseEntity<String> getShareLink(@PathVariable Long capsuleId, Principal principal) {
@@ -68,28 +77,17 @@ public class CapsuleController {
         }
     }
 
-
-    // ===============================================
-    // 2. INVITATION & APPROVAL WORKFLOW
-    // ===============================================
-
     @GetMapping("/invite/{shareToken}")
     public ResponseEntity<String> requestAccess(@PathVariable String shareToken, Principal principal) {
         String requestingUsername = principal.getName();
-
         String status = accessControlService.requestAccessByToken(requestingUsername, shareToken);
 
         switch (status) {
-            case "ERROR_INVALID_TOKEN":
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: Invalid or expired sharing token.");
-            case "STATUS_ALREADY_HAS_ACCESS":
-                return ResponseEntity.ok("Success: You already have access to this capsule.");
-            case "STATUS_REQUEST_PENDING":
-                return ResponseEntity.status(HttpStatus.ACCEPTED).body("Status: Your request has already been submitted and is pending creator approval.");
-            case "STATUS_REQUEST_SUBMITTED":
-                return ResponseEntity.status(HttpStatus.CREATED).body("Success: Access request submitted to the creator for approval.");
-            default:
-                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Unknown error during request submission.");
+            case "ERROR_INVALID_TOKEN": return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: Invalid or expired sharing token.");
+            case "STATUS_ALREADY_HAS_ACCESS": return ResponseEntity.ok("Success: You already have access to this capsule.");
+            case "STATUS_REQUEST_PENDING": return ResponseEntity.status(HttpStatus.ACCEPTED).body("Status: Your request has already been submitted and is pending creator approval.");
+            case "STATUS_REQUEST_SUBMITTED": return ResponseEntity.status(HttpStatus.CREATED).body("Success: Access request submitted to the creator for approval.");
+            default: return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Unknown error during request submission.");
         }
     }
 
@@ -101,9 +99,7 @@ public class CapsuleController {
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(List.of());
         } catch (RuntimeException e) {
-            if (e.getMessage().equals("CAPSULE_NOT_FOUND")) {
-                return ResponseEntity.notFound().build();
-            }
+            if (e.getMessage().equals("CAPSULE_NOT_FOUND")) { return ResponseEntity.notFound().build(); }
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(List.of());
         }
     }
@@ -139,12 +135,8 @@ public class CapsuleController {
         } catch (SecurityException e) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: Only the creator can revoke access.");
         } catch (RuntimeException e) {
-            if (e.getMessage().equals("CAPSULE_NOT_FOUND")) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The specified capsule was not found.");
-            }
-            if (e.getMessage().equals("TARGET_USER_NOT_FOUND")) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The target user was not found.");
-            }
+            if (e.getMessage().equals("CAPSULE_NOT_FOUND")) { return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The specified capsule was not found."); }
+            if (e.getMessage().equals("TARGET_USER_NOT_FOUND")) { return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: The target user was not found."); }
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("An unexpected error occurred during revocation.");
         }
     }
@@ -163,13 +155,13 @@ public class CapsuleController {
 
 
     // ===============================================
-    // 3. FILE I/O (Bulk Upload & Download)
+    // 3. FILE I/O (Bulk Upload & Individual Delete)
     // ===============================================
 
     @PostMapping("/{capsuleId}/upload")
     public ResponseEntity<List<FileMetadata>> uploadImage(
             @PathVariable Long capsuleId,
-            @RequestParam("file") List<MultipartFile> files, // BULK UPLOAD
+            @RequestParam("file") List<MultipartFile> files,
             Principal principal) {
 
         String username = principal.getName();
@@ -186,6 +178,31 @@ public class CapsuleController {
         return ResponseEntity.status(HttpStatus.CREATED).body(metadataList);
     }
 
+    // NEW ENDPOINT: Delete single image by authorized user
+    @DeleteMapping("/delete-image/{fileId}")
+    public ResponseEntity<String> deleteImage(@PathVariable String fileId, Principal principal) {
+        FileMetadata metadata = storageService.getMetadata(fileId);
+        if (metadata == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Error: File metadata not found.");
+        }
+
+        String username = principal.getName();
+
+        // 1. Authorization Check: Must have WRITE access to the capsule to delete an image
+        if (!accessControlService.userHasWriteAccess(username, metadata.getCapsuleId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Error: You do not have write permission for this capsule.");
+        }
+
+        // 2. Execute Deletion (Deletes from Disk and MongoDB)
+        boolean success = storageService.deleteSingleImage(fileId);
+
+        if (success) {
+            return ResponseEntity.ok("IMAGE_DELETED_SUCCESS");
+        } else {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Error deleting file.");
+        }
+    }
+
     @GetMapping("/download/{fileId}")
     public ResponseEntity<Resource> downloadImage(@PathVariable String fileId, Principal principal) {
         String username = principal.getName();
@@ -196,7 +213,7 @@ public class CapsuleController {
         }
 
         if (!accessControlService.userHasReadAccess(username, metadata.getCapsuleId())) {
-            // Check if the capsule was potentially deleted (410 GONE)
+            // Check if the denial is because the capsule was deleted
             try {
                 accessControlService.listPendingRequests(username, metadata.getCapsuleId());
             } catch (RuntimeException e) {
