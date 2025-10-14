@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { useAuth } from '../context/AuthContext';
-
+import {Capsule} from '../types/data.ts'
 interface CreateCapsuleFormProps {
-  onSuccess: (capsule: any) => void;
+  onSuccess: (capsule: Capsule) => void;
   onClose: () => void;
 }
 
@@ -19,14 +18,14 @@ export const CreateCapsuleForm: React.FC<CreateCapsuleFormProps> = ({ onSuccess,
     setError('');
 
     try {
-      // API call to create the capsule
+      // POST call to create the capsule (title/description via query params)
       const response = await axios.post('http://localhost:8080/api/capsules/create', null, {
         params: { title, description },
       });
 
       onSuccess(response.data); // Pass the new capsule data back to the home page
     } catch (err: any) {
-      setError(err.response?.data || 'Failed to create capsule.');
+      setError(err.response?.data?.message || 'Failed to create capsule.');
     } finally {
       setLoading(false);
     }

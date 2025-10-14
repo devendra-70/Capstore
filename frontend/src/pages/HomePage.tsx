@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { useCapsules } from '../hooks/useCapsules';
 
 // --- Component Imports ---
 import { CreateCapsuleForm } from '../components/CreateCapsuleForm';
@@ -9,79 +9,25 @@ import { JoinCapsuleForm } from '../components/JoinCapsuleForm';
 import { CapsuleCard } from '../components/CapsuleCard';
 
 // --- Types ---
-interface Capsule {
-  id: number;
-  title: string;
-  description: string;
-  shareToken: string;
-  creatorId: number;
-}
+import { Capsule } from '../types/data';
+
 
 // --- Main Page Component ---
 export const HomePage: React.FC = () => {
   const { username, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [capsules, setCapsules] = useState<Capsule[]>([]);
+  const {
+    myCapsules,
+    otherCapsules,
+    loading,
+    error,
+    handleNewCapsule,
+    handleCapsuleDeleted
+  } = useCapsules();
+
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showJoinForm, setShowJoinForm] = useState(false);
-  const [loading, setLoading] = useState(true);
-
-  // State holds the actual Neo4j ID of the logged-in user (for filtering)
-  const [currentNeo4jId, setCurrentNeo4jId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  // --- Data Fetching Logic (Persistence Fix) ---
-  const fetchDashboardData = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-        // 1. FETCH THE REAL USER ID (Backend: /api/auth/me)
-        const userRes = await axios.get('http://localhost:8080/api/auth/me');
-        const currentUserId = userRes.data; // This is the Long ID from Neo4j
-        setCurrentNeo4jId(currentUserId);
-
-        // 2. FETCH ALL CAPSULES USER HAS ACCESS TO (Backend: /api/capsules/list-accesses)
-        const capsuleRes = await axios.get('http://localhost:8080/api/capsules/list-accesses');
-        // This data now persists across refreshes because it's fetched live from Neo4j
-        setCapsules(capsuleRes.data);
-
-    } catch (error: any) {
-        console.error("Failed to fetch dashboard data:", error);
-        setError("Failed to load capsules: " + (error.message || "Network Error"));
-    } finally {
-        setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    // Only fetch data if the user is authenticated
-    if (username) {
-        fetchDashboardData();
-    }
-  }, [username]);
-
-  const handleCapsuleCreated = (newCapsule: Capsule) => {
-    // Add the new capsule to state instantly
-    setCapsules(prev => [...prev, newCapsule]);
-    setShowCreateForm(false);
-  };
-
-  const handleCapsuleJoined = (joinedCapsule: Capsule) => {
-    setCapsules(prev => [...prev, joinedCapsule]);
-    setShowJoinForm(false);
-  };
-
-  const handleCapsuleDeleted = (deletedCapsuleId: number) => {
-      // Handler to remove deleted capsule from UI
-      setCapsules(prev => prev.filter(c => c.id !== deletedCapsuleId));
-  };
-
-
-  // Filtering Logic: Uses the real fetched Neo4j ID
-  const myCapsules = capsules.filter(c => c.creatorId === currentNeo4jId);
-  const otherCapsules = capsules.filter(c => c.creatorId !== currentNeo4jId);
-
 
   return (
     <div className="home-container">
@@ -128,7 +74,7 @@ export const HomePage: React.FC = () => {
                     capsule={c}
                     isCreator={false}
                     onClick={() => navigate(`/capsule/${c.id}`)}
-                    onDelete={handleCapsuleDeleted} // Pass handler for simplicity
+                    onDelete={handleCapsuleDeleted}
                   />
                 ))}
                 {otherCapsules.length === 0 && <p>No capsules have been shared with you.</p>}
@@ -148,7 +94,7 @@ export const HomePage: React.FC = () => {
       {showCreateForm && (
         <div className="modal">
           <CreateCapsuleForm
-            onSuccess={handleCapsuleCreated}
+            onSuccess={handleNewCapsule}
             onClose={() => setShowCreateForm(false)}
           />
         </div>
@@ -156,7 +102,7 @@ export const HomePage: React.FC = () => {
       {showJoinForm && (
         <div className="modal">
           <JoinCapsuleForm
-            onSuccess={handleCapsuleJoined}
+            onSuccess={handleNewCapsule}
             onClose={() => setShowJoinForm(false)}
           />
         </div>

@@ -1,13 +1,6 @@
 import React, { useState } from 'react';
 import { DeleteConfirmationModal } from './DeleteConfirmationModal';
-
-// --- Types ---
-interface Capsule {
-    id: number;
-    title: string;
-    description: string;
-    shareToken: string; // Still exists in the prop, but we won't display it
-}
+import { Capsule } from '../types/data';
 
 interface CapsuleCardProps {
     capsule: Capsule;
@@ -21,7 +14,7 @@ export const CapsuleCard: React.FC<CapsuleCardProps> = ({ capsule, isCreator, on
 
   // Called when the modal successfully deletes the capsule
   const handleConfirmedDelete = (deletedCapsuleId: number) => {
-      onDelete(deletedCapsuleId); // Notify HomePage to remove from list
+      onDelete(deletedCapsuleId);
       setShowModal(false);
   };
 
@@ -35,9 +28,7 @@ export const CapsuleCard: React.FC<CapsuleCardProps> = ({ capsule, isCreator, on
 
         {isCreator && (
           <div className="capsule-actions">
-            {/* REMOVED: <p className="share-token-display">Token: {capsule.shareToken.substring(0, 8)}...</p> */}
-
-            {/* The delete icon (only for creator) remains */}
+            {/* The delete icon (only for creator) */}
             <button className="delete-btn" onClick={(e) => {
                 e.stopPropagation();
                 setShowModal(true);

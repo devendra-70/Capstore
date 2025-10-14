@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import axios from 'axios';
+import { Capsule } from '../types/data';
 
 interface JoinCapsuleFormProps {
-  onSuccess: (capsule: any) => void;
+  onSuccess: (capsule: Capsule) => void;
   onClose: () => void;
 }
 
@@ -17,26 +18,30 @@ export const JoinCapsuleForm: React.FC<JoinCapsuleFormProps> = ({ onSuccess, onC
     setStatusMessage('');
 
     try {
-      // API call to request access (Step 1 of the moderated flow)
+      // GET call to request access (Step 1 of the moderated flow)
       const response = await axios.get(`http://localhost:8080/api/capsules/invite/${shareToken}`);
 
-      // The backend returns a status message string: SUCCESS_REQUEST_SUBMITTED, etc.
-      // We rely on the 200/201/202 status for success.
-
-      if (response.status === 201 || response.status === 202 || response.status === 200) {
-        setStatusMessage(`Request Status: ${response.data}. Please wait for creator approval.`);
-        // Note: In a real app, this would refresh the dashboard later upon approval.
-        // For now, we close and inform the user.
-        setTimeout(() => onClose(), 3000);
-      } else {
-        setStatusMessage('Request failed with unknown status.');
+      // The backend returns a status message string on success (201/202)
+      if (response.status === 201) {
+        setStatusMessage(`Success: Request submitted! Waiting for approval.`);
+      } else if (response.status === 200) {
+         setStatusMessage('Success: You already have access to this capsule.');
+         // Since the backend doesn't return the full capsule object on this endpoint,
+         // we rely on the HomePage's next fetch to update the list.
+      } else if (response.status === 202) {
+         setStatusMessage('Status: Request is already pending approval.');
       }
 
     } catch (err: any) {
       const msg = err.response?.data || 'Failed to join capsule. Check the token.';
       setStatusMessage(`Error: ${msg}`);
+      if (err.response?.status === 404) {
+          setStatusMessage(`Error: Token not found.`);
+      }
     } finally {
       setLoading(false);
+      // Close after a brief delay
+      setTimeout(() => onClose(), 3000);
     }
   };
 
