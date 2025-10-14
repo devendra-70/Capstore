@@ -66,9 +66,8 @@ public class AccessControlService {
         capsuleRepository.deleteById(capsuleId);
     }
 
-    // --- FIX FOR COMPILATION: Re-add the share token getter ---
+    // --- Utility: Get Share Token ---
     public String getCapsuleShareToken(Long capsuleId, String ownerUsername) {
-        // Only the owner (user with WRITE access) can retrieve the share link.
         if (!userHasWriteAccess(ownerUsername, capsuleId)) {
             throw new SecurityException("FORBIDDEN_NO_WRITE_ACCESS");
         }
@@ -77,7 +76,8 @@ public class AccessControlService {
                 .map(Capsule::getShareToken)
                 .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
     }
-    // ----------------------------------------------------------
+
+    // --- Request/Approval Workflow ---
 
     // 1. USER ACTION: Request Access
     @Transactional

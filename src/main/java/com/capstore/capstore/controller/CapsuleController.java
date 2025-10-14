@@ -10,6 +10,8 @@ import org.springframework.core.io.Resource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.security.Principal;
 import java.util.List;
 
@@ -20,6 +22,7 @@ public class CapsuleController {
 
     private final AccessControlService accessControlService;
     private final StorageService storageService;
+    private final com.capstore.capstore.repository.neo4j.CapsuleRepository capsuleRepository; // Injected for download-zip helper
 
     // ===============================================
     // 1. CAPSULE MANAGEMENT (Creator Rights)
@@ -51,11 +54,9 @@ public class CapsuleController {
         }
     }
 
-    // Endpoint: Get the unique share link (FIXED: Calls the now existing method)
     @GetMapping("/{capsuleId}/share-link")
     public ResponseEntity<String> getShareLink(@PathVariable Long capsuleId, Principal principal) {
         try {
-            // This method now exists in the AccessControlService
             String token = accessControlService.getCapsuleShareToken(capsuleId, principal.getName());
             String shareUrl = "http://localhost:8080/api/capsules/invite/" + token;
 
@@ -72,7 +73,6 @@ public class CapsuleController {
     // 2. INVITATION & APPROVAL WORKFLOW
     // ===============================================
 
-    // 2.1 USER ACTION: Request Access
     @GetMapping("/invite/{shareToken}")
     public ResponseEntity<String> requestAccess(@PathVariable String shareToken, Principal principal) {
         String requestingUsername = principal.getName();
@@ -93,7 +93,6 @@ public class CapsuleController {
         }
     }
 
-    // 2.2 CREATOR ACTION: List Pending Requests
     @GetMapping("/{capsuleId}/pending-requests")
     public ResponseEntity<List<PendingAccess>> getPendingRequests(@PathVariable Long capsuleId, Principal principal) {
         try {
@@ -109,7 +108,6 @@ public class CapsuleController {
         }
     }
 
-    // 2.3 CREATOR ACTION: Approve a Request
     @PostMapping("/approve/{pendingAccessId}")
     public ResponseEntity<String> approveAccess(@PathVariable Long pendingAccessId, Principal principal) {
         try {
@@ -122,7 +120,6 @@ public class CapsuleController {
         }
     }
 
-    // 2.4 CREATOR ACTION: Revoke Access
     @DeleteMapping("/{capsuleId}/revoke-access/{targetUsername}")
     public ResponseEntity<String> revokeAccess(
             @PathVariable Long capsuleId,
@@ -152,7 +149,6 @@ public class CapsuleController {
         }
     }
 
-    // 2.5 Utility: List users with access
     @GetMapping("/{capsuleId}/users-with-access")
     public ResponseEntity<List<String>> listAccessors(@PathVariable Long capsuleId, Principal principal) {
         try {
@@ -167,20 +163,27 @@ public class CapsuleController {
 
 
     // ===============================================
-    // 3. FILE I/O
+    // 3. FILE I/O (Bulk Upload & Download)
     // ===============================================
 
     @PostMapping("/{capsuleId}/upload")
-    public ResponseEntity<FileMetadata> uploadImage(@PathVariable Long capsuleId,
-                                                    @RequestParam("file") MultipartFile file,
-                                                    Principal principal) {
+    public ResponseEntity<List<FileMetadata>> uploadImage(
+            @PathVariable Long capsuleId,
+            @RequestParam("file") List<MultipartFile> files, // BULK UPLOAD
+            Principal principal) {
+
         String username = principal.getName();
         if (!accessControlService.userHasWriteAccess(username, capsuleId)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        FileMetadata metadata = storageService.store(file, capsuleId);
-        return ResponseEntity.status(HttpStatus.CREATED).body(metadata);
+        List<FileMetadata> metadataList = storageService.store(files, capsuleId);
+
+        if (metadataList.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(List.of());
+        }
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(metadataList);
     }
 
     @GetMapping("/download/{fileId}")
@@ -193,7 +196,7 @@ public class CapsuleController {
         }
 
         if (!accessControlService.userHasReadAccess(username, metadata.getCapsuleId())) {
-            // Check if the denial is because the capsule was deleted
+            // Check if the capsule was potentially deleted (410 GONE)
             try {
                 accessControlService.listPendingRequests(username, metadata.getCapsuleId());
             } catch (RuntimeException e) {
@@ -211,5 +214,45 @@ public class CapsuleController {
                 .contentType(MediaType.IMAGE_JPEG)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + metadata.getOriginalFileName() + "\"")
                 .body(resource);
+    }
+
+    @GetMapping("/{capsuleId}/download-zip")
+    public void downloadCapsuleZip(
+            @PathVariable Long capsuleId,
+            Principal principal,
+            HttpServletResponse response) throws IOException {
+
+        String username = principal.getName();
+
+        // 1. Authorization Check: Must have READ access
+        if (!accessControlService.userHasReadAccess(username, capsuleId)) {
+            response.sendError(HttpStatus.FORBIDDEN.value(), "Error: Forbidden. You do not have read access to this capsule.");
+            return;
+        }
+
+        // 2. Retrieve Capsule Title for the filename
+        Capsule capsule;
+        try {
+            capsule = capsuleRepository.findById(capsuleId)
+                    .orElseThrow(() -> new RuntimeException("CAPSULE_NOT_FOUND"));
+        } catch (RuntimeException e) {
+            response.sendError(HttpStatus.NOT_FOUND.value(), "Error: Capsule not found or deleted.");
+            return;
+        }
+
+        // 3. Set necessary HTTP headers
+        String zipFilename = capsule.getTitle().replaceAll("\\s+", "_") + "_Capsule.zip";
+
+        response.setContentType("application/zip");
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + zipFilename + "\"");
+
+        // 4. Write the zip file directly to the HTTP response stream
+        try {
+            storageService.zipCapsuleFiles(capsuleId, response.getOutputStream());
+            response.getOutputStream().flush();
+        } catch (Exception e) {
+            System.err.println("Error zipping and streaming files for Capsule ID " + capsuleId + ": " + e.getMessage());
+            response.sendError(HttpStatus.INTERNAL_SERVER_ERROR.value(), "Error generating zip file.");
+        }
     }
 }

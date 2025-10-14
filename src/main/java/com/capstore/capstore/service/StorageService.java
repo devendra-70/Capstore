@@ -9,9 +9,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.MalformedURLException;
 import java.nio.file.*;
+import java.util.List;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.util.stream.Collectors;
 
 @Service
 public class StorageService {
@@ -34,11 +39,23 @@ public class StorageService {
         }
     }
 
-    // --- UPLOAD Logic (Local Disk + MongoDB) ---
-    public FileMetadata store(MultipartFile file, Long capsuleId) {
+    // --- UPLOAD LOGIC: Bulk Upload ---
+    public List<FileMetadata> store(List<MultipartFile> files, Long capsuleId) {
+        if (files == null || files.isEmpty()) {
+            throw new RuntimeException("No files provided for upload.");
+        }
+
+        return files.stream()
+                .map(file -> storeSingleFile(file, capsuleId))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+    }
+
+    private FileMetadata storeSingleFile(MultipartFile file, Long capsuleId) {
         try {
             if (file.isEmpty() || !file.getContentType().startsWith("image/")) {
-                throw new RuntimeException("Cannot store empty or non-image file.");
+                System.err.println("Skipping file: Empty or non-image content: " + file.getOriginalFilename());
+                return null;
             }
 
             String originalFilename = file.getOriginalFilename();
@@ -59,11 +76,12 @@ public class StorageService {
             return metadataRepository.save(metadata);
 
         } catch (IOException e) {
-            throw new RuntimeException("Failed to store file: " + file.getOriginalFilename(), e);
+            System.err.println("Failed to store file: " + file.getOriginalFilename() + ". Error: " + e.getMessage());
+            return null;
         }
     }
 
-    // --- DOWNLOAD Logic (MongoDB + Local Disk) ---
+    // --- DOWNLOAD LOGIC ---
     public FileMetadata getMetadata(String fileId) {
         return metadataRepository.findById(fileId).orElse(null);
     }
@@ -80,6 +98,27 @@ public class StorageService {
             }
         } catch (MalformedURLException e) {
             throw new RuntimeException("Error reading file path: " + filePath, e);
+        }
+    }
+
+    // --- ZIP LOGIC (Bulk Download) ---
+    public void zipCapsuleFiles(Long capsuleId, OutputStream outputStream) throws IOException {
+        List<FileMetadata> metadataList = metadataRepository.findByCapsuleId(capsuleId);
+
+        try (ZipOutputStream zos = new ZipOutputStream(outputStream)) {
+
+            for (FileMetadata metadata : metadataList) {
+                Path file = Paths.get(metadata.getFilePath());
+
+                if (Files.exists(file)) {
+                    ZipEntry zipEntry = new ZipEntry(metadata.getOriginalFileName());
+                    zos.putNextEntry(zipEntry);
+
+                    Files.copy(file, zos);
+
+                    zos.closeEntry();
+                }
+            }
         }
     }
 }
